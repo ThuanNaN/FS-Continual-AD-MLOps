@@ -4,6 +4,7 @@ __pycache__/
 raw/
 bundle/
 events.jsonl
+normal.html
 drift.html
 *.log
 mlruns/

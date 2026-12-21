@@ -1,15 +1,28 @@
-param([string]$Source = "demo", [string]$PushTo = "")
+param(
+    [string]$Source = "demo",
+    [int]$Limit = 64,
+    [string]$PushTo = ""
+)
+
 $ErrorActionPreference = "Stop"
-function Invoke-LabStep {
+
+function Invoke-Step {
     $command, $arguments = $args
     $arguments = @($arguments)
     & $command @arguments
-    if ($LASTEXITCODE -ne 0) { throw "Failed $args" }
+    if ($LASTEXITCODE -ne 0) {
+        throw "Command failed ($LASTEXITCODE): $args"
+    }
 }
-if (!(Test-Path .git)) { Invoke-LabStep git init }
-if (!(Test-Path .dvc)) { Invoke-LabStep dvc init }
-if (!(Test-Path raw)) { Invoke-LabStep python prepare.py $Source }
-Invoke-LabStep dvc add raw
-Invoke-LabStep dvc repro
-Invoke-LabStep dvc metrics show
-if ($PushTo) { Invoke-LabStep dvc push -r $PushTo }
+
+if (!(Test-Path .git)) { Invoke-Step git init }
+if (!(Test-Path .dvc)) { Invoke-Step dvc init }
+if (!(Test-Path raw)) { Invoke-Step python prepare.py $Source --limit $Limit }
+
+Invoke-Step dvc add raw
+Invoke-Step dvc repro
+Invoke-Step dvc metrics show
+
+if ($PushTo) {
+    Invoke-Step dvc push -r $PushTo
+}
