@@ -1,35 +1,41 @@
-# Git giữ gì khi dữ liệu đổi? · 20 phút
+# Git and DVC synchronization
 
-Mở PowerShell ở gốc repo, kích hoạt môi trường theo [hướng dẫn chung](../../README.md). Mỗi lần dùng một thư mục mới bên ngoài repo để Git và cache không bị lẫn.
+Version a file with Git metadata and restore its contents from the DVC cache.
 
-~~~powershell
-$lab = Join-Path $env:TEMP ("lab-" + [guid]::NewGuid())
-Copy-Item -Recurse ./01-dvc/01-git $lab
-Push-Location $lab
+## Setup
+
+Install the [DVC environment](../../README.md#installation). From the repository root, create a fresh workspace to isolate generated files and Git history. Configure a Git author before committing.
+
+```powershell
+./.venv-dvc/Scripts/Activate.ps1
+$workspace = Join-Path $env:TEMP ("mvtec-" + [guid]::NewGuid())
+Copy-Item ./01-dvc/01-git $workspace -Recurse
+Push-Location $workspace
 git init
 dvc init
-~~~
+```
 
-~~~powershell
+## Record and restore a revision
+
+```powershell
 python seed.py v1
 dvc add sample.txt
 git add .
-git commit -m "Record v1"
+git commit -m "Track initial sample"
 git tag sample-v1
 python seed.py v2
-dvc status
 dvc add sample.txt
 git diff sample.txt.dvc
 git add sample.txt.dvc
-git commit -m "Record v2"
+git commit -m "Update sample"
 git switch --detach sample-v1
-Get-Content sample.txt
 dvc checkout
 Get-Content sample.txt
 git switch -
 dvc checkout
-~~~
+Get-Content sample.txt
+```
 
-Git đổi con trỏ, nên trước checkout vẫn đọc v2. DVC dùng hash lấy v1 từ cache. Sau khi quay lại nhánh chính phải đọc được v2.
+The two reads should return `v1` and `v2` respectively. Git selects the pointer in `sample.txt.dvc`. DVC resolves that pointer against its cache. A fresh clone needs a [remote](../04-local/README.md) to recover uncached content.
 
-Kết thúc bằng `Pop-Location` để về repo. Giữ lại $lab cho buổi sau.
+Run `Pop-Location` to return to the source repository. Keep `$workspace` for subsequent operations.
