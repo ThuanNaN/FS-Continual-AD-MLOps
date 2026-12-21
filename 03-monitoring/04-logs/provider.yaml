@@ -1,6 +1,6 @@
 apiVersion: 1
 providers:
-  - name: Lab
+  - name: Anomaly Detection
     type: file
     options:
-      path: /var/lib/lab
+      path: /var/lib/grafana/dashboards

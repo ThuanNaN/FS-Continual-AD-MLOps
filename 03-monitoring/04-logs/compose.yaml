@@ -13,9 +13,9 @@ services:
     image: grafana/grafana:12.1.1
     ports: ["127.0.0.1:3000:3000"]
     volumes:
-      - ./sources.yaml:/etc/grafana/provisioning/datasources/lab.yaml:ro
-      - ./provider.yaml:/etc/grafana/provisioning/dashboards/lab.yaml:ro
-      - ./dashboard.json:/var/lib/lab/dashboard.json:ro
+      - ./sources.yaml:/etc/grafana/provisioning/datasources/datasources.yaml:ro
+      - ./provider.yaml:/etc/grafana/provisioning/dashboards/dashboards.yaml:ro
+      - ./dashboard.json:/var/lib/grafana/dashboards/dashboard.json:ro
   loki:
     image: grafana/loki:3.5.3
     ports: ["127.0.0.1:3100:3100"]

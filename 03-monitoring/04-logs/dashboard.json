@@ -1,5 +1,5 @@
 {
-  "title": "MVTec Lab",
+  "title": "Anomaly Detection Service",
   "uid": "mvtec",
   "schemaVersion": 39,
   "refresh": "5s",
@@ -94,6 +94,27 @@
     },
     {
       "id": 5,
+      "title": "Loki failures",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prom"
+      },
+      "targets": [
+        {
+          "expr": "ad_log_errors_total",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 24,
+        "h": 6
+      }
+    },
+    {
+      "id": 6,
       "title": "Requests",
       "type": "logs",
       "datasource": {
@@ -108,7 +129,7 @@
       ],
       "gridPos": {
         "x": 0,
-        "y": 16,
+        "y": 22,
         "w": 24,
         "h": 8
       }
