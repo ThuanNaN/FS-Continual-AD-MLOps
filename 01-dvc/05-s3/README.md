@@ -1,85 +1,95 @@
-# Tự động hóa và S3 · 40 phút
+# DVC pipeline and S3 storage
 
-Mở PowerShell ở gốc repo, kích hoạt môi trường theo [hướng dẫn chung](../../README.md). Mỗi lần dùng một thư mục mới bên ngoài repo để Git và cache không bị lẫn.
+Run the complete detector pipeline and publish its artifacts to a filesystem or S3 remote.
 
-~~~powershell
-$lab = Join-Path $env:TEMP ("lab-" + [guid]::NewGuid())
-Copy-Item -Recurse ./01-dvc/05-s3 $lab
-Push-Location $lab
+## Setup
+
+Install the [DVC environment](../../README.md#installation). From the repository root, create a fresh workspace to isolate generated files and Git history. Configure a Git author before committing.
+
+```powershell
+./.venv-dvc/Scripts/Activate.ps1
+$workspace = Join-Path $env:TEMP ("mvtec-" + [guid]::NewGuid())
+Copy-Item ./01-dvc/05-s3 $workspace -Recurse
+Push-Location $workspace
 git init
 dvc init
-~~~
+```
 
-Chọn **một** lệnh chuẩn bị. Đường dẫn thật trỏ vào một loại sản phẩm đã giải nén. Script lấy tối đa 64 ảnh đầu theo tên trong mỗi nhánh train/good, validation/good, test_public/good và test_public/bad. Cần ít nhất 50 ảnh validation tốt cho bài drift. Nếu thiếu, dùng demo để học cơ chế, không lấy ảnh test bù vào validation.
+## Automated execution
 
-~~~powershell
-python prepare.py demo
-# Hoặc thay dòng trên bằng
-# python prepare.py "D:\mvtecad2\can" --limit 100
+For a local run, execute `./run.ps1 -Source demo` after setup, then `git add .` and `git commit -m "Record detector snapshot"`. Continue with either storage option below. Skip the manual preparation and fitting commands when using this path.
+
+The script initializes Git and DVC if needed, imports images only when `raw/` is absent, updates the snapshot, reproduces the pipeline and prints metrics. It stops on failure. Supply `-PushTo` only after configuring the named remote. To use real data, pass the category directory to `-Source` on the first run.
+
+## Prepare a snapshot
+
+Use `demo` for deterministic synthetic images or replace it with a category path such as `D:\mvtecad2\can`. The source must contain `train/good`, `validation/good`, `test_public/good` and `test_public/bad`. Supply at least 50 normal validation images and enough training images for the configured shot count.
+
+```powershell
+python prepare.py demo --limit 64
 dvc add raw
 Get-Content raw.dvc
 git add .
 git status --short
-git commit -m "Track category snapshot"
-~~~
+git commit -m "Track image snapshot"
+```
 
-Kiểm tra Git chỉ thấy con trỏ raw.dvc và quy tắc ignore cho raw. Đổi một ảnh sẽ đổi hash thư mục. Dữ liệu gốc vẫn nằm ngoài lab.
+The importer copies up to the specified limit per split in sorted path order. It records the category in `raw/category.txt` and refuses to overwrite `raw/`. Use a new workspace to change sources. Verify that Git tracks `raw.dvc` and the ignore rules while DVC stores the images.
 
-Đọc dvc.yaml rồi dự đoán stage nào chạy. Model lấy trung bình K ảnh tốt ở kích thước 16×16, đo sai lệch tuyệt đối trung bình và đặt ngưỡng theo phân vị điểm validation. Hai tỷ lệ trên test lần lượt đo báo nhầm và phát hiện lỗi.
+## Fit and evaluate
 
-~~~powershell
+```powershell
 dvc repro
-dvc dag
 dvc metrics show
 git add .
-git commit -m "Fit four-shot baseline"
-dvc repro
-(Get-Content params.yaml).Replace('shots: 4','shots: 1') | Set-Content -Encoding ascii params.yaml
-dvc status
-dvc repro
-dvc metrics diff
-git add .
-git commit -m "Compare one-shot baseline"
-~~~
+git commit -m "Record detector configuration and metrics"
+```
 
-Lần hai bỏ qua fit. Khi đổi shots, kiểm tra dvc.lock và ngưỡng trong bundle/model.json kể cả khi hai tỷ lệ không đổi.
+The `fit` stage reads `params.yaml`. The default `shots: 4` selects the first four normal training images. The `quantile: 0.95` setting determines the threshold from normal validation scores. Change either parameter and run `dvc status`, `dvc repro` and `dvc metrics diff` to compare against the committed run. Unchanged inputs allow DVC to skip fitting.
 
-Tách cache làm việc khỏi kho dùng chung. Thử phục hồi bằng clone sạch.
+| Output | Contents |
+| --- | --- |
+| `bundle/model.json` | Prototype, threshold, parameters and source identifiers |
+| `bundle/reference.csv` | Validation brightness and score for drift detection |
+| `manifest.json` | SHA-256 digest of each input file |
+| `metrics.json` | False positive rate (`good_flag_rate`) and recall (`bad_flag_rate`) on public test images |
+| `dvc.lock` | Resolved dependencies, parameters and output hashes |
 
-~~~powershell
-$disk = "$lab-store"
-dvc remote add --local -d disk $disk
-dvc push
-dvc status -c
-git clone $lab "$lab-peer"
-Push-Location "$lab-peer"
-dvc remote add --local -d disk $disk
-dvc pull
+Commit updated metadata after reviewing changes. See the [bundle schema](../../02-mlflow/README.md#bundle-schema) for the serving contract.
+
+## Filesystem storage
+
+Use an absolute path accessible to both working copies. The local configuration stays out of Git.
+
+```powershell
+$storage = "$workspace-store"
+dvc remote add --local -d disk $storage
+dvc push -r disk
+dvc status -c -r disk
+git clone $workspace "$workspace-peer"
+Push-Location "$workspace-peer"
+dvc remote add --local -d disk $storage
+dvc pull -r disk
 dvc repro
-Get-Content metrics.json
+dvc metrics show
 Pop-Location
-~~~
+```
 
-Clone chỉ có metadata và metrics. Sau pull phải thấy raw, manifest.json và bundle. Cấu hình --local chỉ có ở máy này nên máy thứ hai cần khai báo lại.
+The clone should reproduce the recorded metrics without refitting. If an object is missing, verify that the source pushed the same revision and that both paths resolve to the same storage directory.
 
-Dùng profile AWS tạm thời do giảng viên cấp, có quyền trên prefix riêng. Chỉ đưa dữ liệu được phép chia sẻ lên kho. Nếu không có tài khoản, dùng -PushTo disk để thực hành tự động hóa.
+## Amazon S3
 
-~~~powershell
-$env:AWS_PROFILE = "aio-lab"
-$prefix = [guid]::NewGuid().ToString()
-dvc remote add --local cloud "s3://aio2026-s3/module07/$prefix"
+Use a preconfigured AWS profile with access to a dedicated bucket prefix. Replace the example profile and URI with authorized values. Only upload images you have permission to store there.
+
+```powershell
+$env:AWS_PROFILE = "mvtec"
+$uri = "s3://your-bucket/mvtec/category"
+dvc remote add --local cloud $uri
 ./run.ps1 -PushTo cloud
 dvc status -c -r cloud
-Push-Location "$lab-peer"
-dvc remote add --local cloud "s3://aio2026-s3/module07/$prefix"
-dvc fetch -r cloud
-dvc status -c -r cloud
-Pop-Location
 git rev-parse HEAD
-~~~
+```
 
-Gửi SHA, URL remote và hướng dẫn cấp quyền riêng cho buổi 2. Để kiểm chứng tải thật, clone thêm một bản sạch, khai báo cloud như trên rồi chạy `dvc pull -r cloud`. Nếu gặp AccessDenied kiểm tra profile, bucket và prefix. Không ghi khóa vào config.
+Share the Git revision and remote URI separately from credentials. In a clean clone of the workspace, configure the same profile and URI, then run `dvc remote add --local cloud $uri` and `dvc pull -r cloud`. For access errors, check the active profile and prefix permissions.
 
-**Chạy nhanh từ bản sao mới** sau Copy-Item và Push-Location, chạy `./run.ps1` hoặc `./run.ps1 -Source D:\mvtecad2\can`. Script chỉ đọc Source khi chưa có raw, dừng ở bước lỗi và chỉ push khi chỉ định remote. Sau khi đổi dữ liệu hoặc tham số, chạy lại, kiểm tra git diff rồi commit metadata trước khi bàn giao.
-
-Kết thúc bằng `Pop-Location` để về repo. Giữ lại $lab cho buổi sau.
+Run `Pop-Location` to return to the source repository. Keep `$workspace` for subsequent operations.

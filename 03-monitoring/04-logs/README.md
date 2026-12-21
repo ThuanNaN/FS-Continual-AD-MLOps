@@ -1,55 +1,80 @@
-# Tìm request trong Loki · 30 phút
+# Prediction logs with Loki
 
-Từ gốc repo trong môi trường monitoring đã chuẩn bị theo [README](../../README.md), chạy phần này độc lập. Chọn đúng một cách tạo bundle trong thư mục mới. Nếu đã có bundle thì bỏ qua demo.py.
+Correlate prediction events with Prometheus metrics through Grafana and Loki.
 
-~~~powershell
+## Setup
+
+Install the [monitoring environment](../../README.md#installation) and start Docker with Linux containers. From the repository root, run the following in PowerShell. Use exactly one bundle source. Skip `demo.py` when reusing an existing bundle. Compose mounts the local bundle read-only.
+
+```powershell
+./.venv-monitor/Scripts/Activate.ps1
 Push-Location ./03-monitoring/04-logs
 python demo.py
-# Hoặc thay dòng trên bằng
-# Copy-Item -Recurse "$lab/bundle" ./bundle
-# Hoặc chép bundle do MLflow export vào đây
+# Alternative to demo.py for an existing export
+# Copy-Item -Recurse "D:\exports\bundle" ./bundle
 docker compose up -d --build
 docker compose ps
-~~~
+```
 
-Đợi API sẵn sàng. Mở PowerShell thứ hai ở cùng thư mục, kích hoạt lại môi trường nếu cần.
+The [bundle contract](../../02-mlflow/README.md#bundle-schema) defines the model and reference format. This service reads only model.json. Restart the API after replacing a bundle.
 
-~~~powershell
+## Inference
+
+Use a second terminal in this directory for requests if Uvicorn is running in the foreground. Activate the monitoring environment in that terminal as well.
+
+```powershell
 Invoke-RestMethod http://127.0.0.1:8000/health
 python send.py --count 1
 python send.py --count 1 --factor 1.8
-~~~
+```
 
-So sánh score và flagged. Với bundle demo, ảnh sáng hơn phải vượt ngưỡng. Kiểm tra run_id để biết bản nào đang phục vụ. Khi dùng model thật, thêm `--source "$lab/raw/test_public/good"` vào các lệnh gửi ảnh, rồi thử thư mục bad. Script lặp vòng nếu thiếu ảnh, nên dùng đủ ảnh riêng biệt khi phân tích thực tế.
+`GET /health` returns the category, data ID and run ID. `POST /predict` accepts raw image bytes and returns those identifiers plus `request_id`, `latency_ms`, `brightness`, `score` and `flagged`. Invalid image data returns HTTP 400. Use [OpenAPI](http://127.0.0.1:8000/docs) to inspect routes.
 
-Mở [Targets](http://localhost:9090/targets) chờ detector UP. Prometheus đọc /metrics/ mỗi 5 giây. Chờ ít nhất một lượt scrape trước khi tạo tải.
+For a real bundle, append `--source "D:\images\can\good"` to the client commands. The client cycles through files if the count exceeds the directory size. Use distinct images for distribution analysis.
 
-~~~powershell
-python send.py
-python send.py --factor 1.8
+## Prometheus
+
+Check [target health](http://127.0.0.1:9090/targets) before generating traffic. Prometheus scrapes `/metrics/` every five seconds. Allow at least two scrapes before evaluating rates.
+
+```powershell
+python send.py --count 60
 curl.exe -i -X POST --data-binary invalid http://127.0.0.1:8000/predict
 curl.exe http://127.0.0.1:8000/metrics/
-~~~
+```
 
-Ảnh hỏng trả 400 và tăng outcome error. Đợi 10 giây, mở [Prometheus](http://localhost:9090) và chạy lần lượt `ad_requests_total`, `sum by(outcome) (rate(ad_requests_total[1m]))` và `histogram_quantile(0.95, sum by(le) (rate(ad_seconds_bucket[1m])))`. Counter tích lũy từ khi khởi động. Rate đo số yêu cầu mỗi giây, p95 ước lượng từ histogram theo giây. Nếu rate trống, chờ thêm hai lần scrape rồi gửi lại.
+Run these queries in [Prometheus](http://127.0.0.1:9090).
 
-Mở [Grafana](http://localhost:3000/d/mvtec) bằng admin/admin lần đầu, đổi mật khẩu khi được hỏi. Tìm MVTec Lab nếu đường dẫn chuyển về trang chủ. Dashboard và nguồn dữ liệu được nạp từ file.
+```promql
+sum by (outcome) (rate(ad_requests_total[1m]))
+histogram_quantile(0.95, sum by (le) (rate(ad_seconds_bucket[1m])))
+rate(ad_score_sum[1m]) / rate(ad_score_count[1m])
+```
 
-~~~powershell
+The queries return requests per second by outcome, estimated p95 latency in seconds and mean score. Invalid images increment the error counter and are excluded from latency and score histograms.
+
+## Grafana
+
+Open the [provisioned dashboard](http://127.0.0.1:3000/d/mvtec). On a fresh local instance, sign in with `admin` / `admin` and change the password when prompted. The dashboard definition is in [dashboard.json](dashboard.json). Data sources are configured in [sources.yaml](sources.yaml).
+
+```powershell
 python send.py --count 120
-Start-Sleep 10
+Start-Sleep -Seconds 10
 python send.py --count 120 --factor 1.8
-~~~
+```
 
-Đặt khoảng xem 15 phút, so sánh Mean score và Flagged fraction với p95. Tỷ lệ flagged chỉ tính request thành công. Khoảng không có request có thể trống do mẫu số bằng 0. Nếu dashboard trống, kiểm tra Targets, sau đó vào Explore chọn Prometheus và chạy `up`.
+Use a 15-minute range to compare latency, traffic, mean score and flagged fraction. The fraction excludes invalid requests. Empty intervals can produce gaps when no valid requests occurred. For missing panels, verify `up{job="detector"}` in Grafana Explore.
 
-Đợi [Loki ready](http://localhost:3100/ready), chạy `python send.py --factor 1.8` và sao chép request_id cuối. Vào Grafana → Explore → Loki, chọn 15 phút gần nhất.
+## Structured logs
 
-~~~logql
+Check [Loki readiness](http://127.0.0.1:3100/ready). Send a prediction and copy the returned request ID. Select Loki in Grafana Explore and run the following LogQL queries individually.
+
+```logql
 {job="detector"} | json | flagged="true"
-{job="detector"} | json | request_id="THAY_ID"
-~~~
+{job="detector"} | json | request_id="REPLACE_WITH_REQUEST_ID"
+```
 
-Đối chiếu score và run_id với phản hồi. Chỉ job là nhãn lưu trữ, ID nằm trong JSON để tránh quá nhiều chuỗi thời gian. Dừng Loki bằng `docker compose stop loki`, gửi một ảnh rồi xem ad_log_errors_total trong Prometheus. API vẫn trả kết quả, log còn ở `docker compose logs api`. Chạy `docker compose start loki` rồi chờ ready. Demo gửi log trực tiếp, không tự phát lại log đã mất.
+The API writes successful prediction events to stdout and sends them to Loki in a background task. Only `job` is indexed as a stream label. Request and run IDs remain JSON fields. Failed deliveries increment `ad_log_errors_total`. Inspect `docker compose logs api` for local events. Failed writes are not replayed.
 
-**Kết thúc** chạy `docker compose down` trước khi chuyển phần để giải phóng cổng. Nếu API lỗi xem `docker compose logs api` và kiểm tra bundle. Chạy `Pop-Location` để về repo.
+## Shutdown
+
+Run `docker compose down` before starting another configuration on the same ports. Local service data may be lost when containers are removed. Check `docker compose logs api` if startup fails. Run `Pop-Location` to return to the repository root.
