@@ -1,0 +1,13 @@
+__pycache__/
+.venv*/
+.env*
+raw/
+bundle/
+events.jsonl
+drift.html
+*.log
+mlruns/
+*.db
+.dvc/cache/
+.dvc/tmp/
+.dvc/config.local
