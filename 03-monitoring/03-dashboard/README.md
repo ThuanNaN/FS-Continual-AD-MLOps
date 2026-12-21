@@ -1,69 +1,122 @@
-# Grafana service dashboard
+# Stage 03: Grafana Service Dashboard
 
-Provision Grafana with Prometheus metrics and a dashboard for the inference API.
+Add auto-provisioned Grafana on top of FastAPI and Prometheus to visualize request throughput, p95 latency, mean anomaly score, and flagged fraction in real time.
 
-## Setup
+## Prerequisites
 
-Install the [monitoring environment](../../README.md#installation) and start Docker with Linux containers. From the repository root, run the following in PowerShell. Use exactly one bundle source. Skip `demo.py` when reusing an existing bundle. Compose mounts the local bundle read-only.
+- Complete the [monitoring environment installation](../../README.md#installation).
+- Start Docker with Linux containers enabled.
+
+---
+
+## Step 1: Prepare the Bundle and Launch Services
+
+Run each command from the repository root.
+
+1. Activate the monitoring virtual environment:
 
 ```powershell
 ./.venv-monitor/Scripts/Activate.ps1
+```
+
+2. Enter the stage directory:
+
+```powershell
 Push-Location ./03-monitoring/03-dashboard
+```
+
+3. Provide a model bundle using **one** of the following options:
+
+   - **Option A — Generate a synthetic local fixture**:
+
+```powershell
 python demo.py
-# Alternative to demo.py for an existing export
-# Copy-Item -Recurse "D:\exports\bundle" ./bundle
+```
+
+   - **Option B — Copy an existing bundle exported by DVC or MLflow**:
+
+```powershell
+Copy-Item -Recurse "D:\exports\bundle" ./bundle
+```
+
+4. Build and start FastAPI, Prometheus, and Grafana:
+
+```powershell
 docker compose up -d --build
+```
+
+5. Verify container status:
+
+```powershell
 docker compose ps
 ```
 
-The [bundle contract](../../02-mlflow/README.md#bundle-schema) defines the model and reference format. This service reads only model.json. Restart the API after replacing a bundle.
+---
 
-## Inference
+## Step 2: Verify API Health and Prometheus Scraping
 
-Use a second terminal in this directory for requests if Uvicorn is running in the foreground. Activate the monitoring environment in that terminal as well.
+1. Verify the loaded model identity:
 
 ```powershell
 Invoke-RestMethod http://127.0.0.1:8000/health
-python send.py --count 1
-python send.py --count 1 --factor 1.8
 ```
 
-`GET /health` returns the category, data ID and run ID. `POST /predict` accepts raw image bytes and returns those identifiers plus `request_id`, `latency_ms`, `brightness`, `score` and `flagged`. Invalid image data returns HTTP 400. Use [OpenAPI](http://127.0.0.1:8000/docs) to inspect routes.
+2. Open Prometheus Targets at `http://127.0.0.1:9090/targets` and verify `detector` is `UP`.
 
-For a real bundle, append `--source "D:\images\can\good"` to the client commands. The client cycles through files if the count exceeds the directory size. Use distinct images for distribution analysis.
-
-## Prometheus
-
-Check [target health](http://127.0.0.1:9090/targets) before generating traffic. Prometheus scrapes `/metrics/` every five seconds. Allow at least two scrapes before evaluating rates.
+3. Optionally test invalid request accounting (expected HTTP `400`):
 
 ```powershell
-python send.py --count 60
 curl.exe -i -X POST --data-binary invalid http://127.0.0.1:8000/predict
-curl.exe http://127.0.0.1:8000/metrics/
 ```
 
-Run these queries in [Prometheus](http://127.0.0.1:9090).
+---
 
-```promql
-sum by (outcome) (rate(ad_requests_total[1m]))
-histogram_quantile(0.95, sum by (le) (rate(ad_seconds_bucket[1m])))
-rate(ad_score_sum[1m]) / rate(ad_score_count[1m])
-```
+## Step 3: Observe Live Traffic on the Grafana Dashboard
 
-The queries return requests per second by outcome, estimated p95 latency in seconds and mean score. Invalid images increment the error counter and are excluded from latency and score histograms.
+1. Open the auto-provisioned dashboard at `http://127.0.0.1:3000/d/mvtec`.
+   - Default credentials on a fresh container: `admin` / `admin` (change or skip when prompted).
+   - Configuration files: [`sources.yaml`](sources.yaml), [`provider.yaml`](provider.yaml), and [`dashboard.json`](dashboard.json).
 
-## Grafana
-
-Open the [provisioned dashboard](http://127.0.0.1:3000/d/mvtec). On a fresh local instance, sign in with `admin` / `admin` and change the password when prompted. The dashboard definition is in [dashboard.json](dashboard.json). Data sources are configured in [sources.yaml](sources.yaml).
+2. Send 120 normal requests to establish baseline panels:
 
 ```powershell
 python send.py --count 120
+```
+
+3. Wait 10 seconds so Prometheus records at least two scrape intervals of normal traffic:
+
+```powershell
 Start-Sleep -Seconds 10
+```
+
+4. Send 120 brightness-shifted requests (`--factor 1.8`) to produce a visible spike in mean score and flagged fraction:
+
+```powershell
 python send.py --count 120 --factor 1.8
 ```
 
-Use a 15-minute range to compare latency, traffic, mean score and flagged fraction. The fraction excludes invalid requests. Empty intervals can produce gaps when no valid requests occurred. For missing panels, verify `up{job="detector"}` in Grafana Explore.
+5. Set the dashboard time range to **Last 15 minutes** and compare **Request/s**, **P95 (s)**, **Mean score**, and **Flagged fraction**.
 
-## Shutdown
+> **Troubleshooting**: If panels show no data, open Grafana Explore and query `up{job="detector"}` against Prometheus.
 
-Run `docker compose down` before starting another configuration on the same ports. Local service data may be lost when containers are removed. Check `docker compose logs api` if startup fails. Run `Pop-Location` to return to the repository root.
+---
+
+## Step 4: Shutdown
+
+1. Stop and remove containers before starting another stage:
+
+```powershell
+docker compose down
+```
+
+2. Return to the repository root:
+
+```powershell
+Pop-Location
+```
+
+Inspect API logs on startup issues with:
+
+```powershell
+docker compose logs api
+```

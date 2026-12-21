@@ -1,95 +1,227 @@
-# DVC pipeline and S3 storage
+# Stage 05: Amazon S3 Remote Storage and Pipeline Automation
 
-Run the complete detector pipeline and publish its artifacts to a filesystem or S3 remote.
+Automate snapshot ingestion, DVC pipeline execution, and artifact publishing to either a local filesystem remote or Amazon S3.
 
-## Setup
+## Prerequisites
 
-Install the [DVC environment](../../README.md#installation). From the repository root, create a fresh workspace to isolate generated files and Git history. Configure a Git author before committing.
+- Complete the [DVC environment installation](../../README.md#installation).
+- Configure a Git author (`user.name` and `user.email`).
+- For S3 publishing: an AWS IAM user or role with read/write permissions to your target bucket prefix (`s3:ListBucket`, `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`).
+
+---
+
+## Step 1: Initialize an Isolated Workspace
+
+Run each command from the repository root.
+
+1. Activate the DVC virtual environment:
 
 ```powershell
 ./.venv-dvc/Scripts/Activate.ps1
+```
+
+2. Generate a unique temporary workspace path:
+
+```powershell
 $workspace = Join-Path $env:TEMP ("mvtec-" + [guid]::NewGuid())
+```
+
+3. Copy this stage into the workspace:
+
+```powershell
 Copy-Item ./01-dvc/05-s3 $workspace -Recurse
+```
+
+4. Enter the workspace directory:
+
+```powershell
 Push-Location $workspace
-git init
-dvc init
 ```
 
-## Automated execution
+---
 
-For a local run, execute `./run.ps1 -Source demo` after setup, then `git add .` and `git commit -m "Record detector snapshot"`. Continue with either storage option below. Skip the manual preparation and fitting commands when using this path.
+## Step 2: Run the Automated Local Pipeline
 
-The script initializes Git and DVC if needed, imports images only when `raw/` is absent, updates the snapshot, reproduces the pipeline and prints metrics. It stops on failure. Supply `-PushTo` only after configuring the named remote. To use real data, pass the category directory to `-Source` on the first run.
+`run.ps1` initializes Git and DVC if absent, prepares `raw/` on the first run, updates `raw.dvc`, executes `dvc repro`, prints metrics, and optionally pushes to a configured remote (`-PushTo`).
 
-## Prepare a snapshot
-
-Use `demo` for deterministic synthetic images or replace it with a category path such as `D:\mvtecad2\can`. The source must contain `train/good`, `validation/good`, `test_public/good` and `test_public/bad`. Supply at least 50 normal validation images and enough training images for the configured shot count.
+1. Run the pipeline with synthetic data (or replace `demo` with an MVTec AD 2 category directory such as `D:\mvtecad2\can`):
 
 ```powershell
-python prepare.py demo --limit 64
-dvc add raw
-Get-Content raw.dvc
-git add .
-git status --short
-git commit -m "Track image snapshot"
+./run.ps1 -Source demo -Limit 64
 ```
 
-The importer copies up to the specified limit per split in sorted path order. It records the category in `raw/category.txt` and refuses to overwrite `raw/`. Use a new workspace to change sources. Verify that Git tracks `raw.dvc` and the ignore rules while DVC stores the images.
-
-## Fit and evaluate
+2. Stage the generated metadata, lockfile, and metrics:
 
 ```powershell
-dvc repro
-dvc metrics show
 git add .
-git commit -m "Record detector configuration and metrics"
 ```
 
-The `fit` stage reads `params.yaml`. The default `shots: 4` selects the first four normal training images. The `quantile: 0.95` setting determines the threshold from normal validation scores. Change either parameter and run `dvc status`, `dvc repro` and `dvc metrics diff` to compare against the committed run. Unchanged inputs allow DVC to skip fitting.
+3. Commit the recorded snapshot and pipeline results:
 
-| Output | Contents |
-| --- | --- |
-| `bundle/model.json` | Prototype, threshold, parameters and source identifiers |
-| `bundle/reference.csv` | Validation brightness and score for drift detection |
-| `manifest.json` | SHA-256 digest of each input file |
-| `metrics.json` | False positive rate (`good_flag_rate`) and recall (`bad_flag_rate`) on public test images |
-| `dvc.lock` | Resolved dependencies, parameters and output hashes |
+```powershell
+git commit -m "Record detector snapshot and baseline metrics"
+```
 
-Commit updated metadata after reviewing changes. See the [bundle schema](../../02-mlflow/README.md#bundle-schema) for the serving contract.
+> **Manual Execution Alternative**: To execute each stage individually instead of using `run.ps1`, follow the step-by-step commands in [Stage 03](../03-fit/README.md).
 
-## Filesystem storage
+---
 
-Use an absolute path accessible to both working copies. The local configuration stays out of Git.
+## Step 3A: Publish to Local Filesystem Storage (Offline Option)
+
+Skip to Step 3B if publishing directly to Amazon S3.
+
+1. Define a local storage directory:
 
 ```powershell
 $storage = "$workspace-store"
-dvc remote add --local -d disk $storage
-dvc push -r disk
-dvc status -c -r disk
-git clone $workspace "$workspace-peer"
-Push-Location "$workspace-peer"
-dvc remote add --local -d disk $storage
-dvc pull -r disk
-dvc repro
-dvc metrics show
-Pop-Location
 ```
 
-The clone should reproduce the recorded metrics without refitting. If an object is missing, verify that the source pushed the same revision and that both paths resolve to the same storage directory.
-
-## Amazon S3
-
-Use a preconfigured AWS profile with access to a dedicated bucket prefix. Replace the example profile and URI with authorized values. Only upload images you have permission to store there.
+2. Register the local remote:
 
 ```powershell
-$env:AWS_PROFILE = "mvtec"
-$uri = "s3://your-bucket/mvtec/category"
+dvc remote add --local -d disk $storage
+```
+
+3. Push artifacts using `run.ps1`:
+
+```powershell
+./run.ps1 -PushTo disk
+```
+
+4. Verify synchronization with the local remote:
+
+```powershell
+dvc status -c -r disk
+```
+
+---
+
+## Step 3B: Publish to Amazon S3
+
+Never commit AWS access keys into Git or `.dvc/config`. Configure credentials via an AWS CLI profile or shell environment variables, and always use `dvc remote add --local`.
+
+### Configure AWS credentials (choose one option)
+
+- **Option 1 — Named AWS CLI profile (recommended)**:
+
+```powershell
+$env:AWS_PROFILE = "your-aws-profile"
+```
+
+- **Option 2 — Session environment variables**:
+
+```powershell
+$env:AWS_ACCESS_KEY_ID = "<YOUR_AWS_ACCESS_KEY_ID>"
+```
+
+```powershell
+$env:AWS_SECRET_ACCESS_KEY = "<YOUR_AWS_SECRET_ACCESS_KEY>"
+```
+
+```powershell
+$env:AWS_DEFAULT_REGION = "<YOUR_AWS_REGION>"
+```
+
+### Add the S3 remote and push
+
+1. Set your target S3 URI (bucket and prefix):
+
+```powershell
+$uri = "s3://<your-bucket-name>/mvtec/<category>"
+```
+
+2. Add the S3 remote locally (stored in `.dvc/config.local`, ignored by Git):
+
+```powershell
 dvc remote add --local cloud $uri
+```
+
+3. Run the pipeline and push tracked artifacts to S3:
+
+```powershell
 ./run.ps1 -PushTo cloud
+```
+
+4. Verify that the S3 remote is in sync with the local cache:
+
+```powershell
 dvc status -c -r cloud
+```
+
+5. Record the exact Git commit SHA to share with downstream MLflow or monitoring consumers:
+
+```powershell
 git rev-parse HEAD
 ```
 
-Share the Git revision and remote URI separately from credentials. In a clean clone of the workspace, configure the same profile and URI, then run `dvc remote add --local cloud $uri` and `dvc pull -r cloud`. For access errors, check the active profile and prefix permissions.
+---
 
-Run `Pop-Location` to return to the source repository. Keep `$workspace` for subsequent operations.
+## Step 4: Reproduce from S3 in a Clean Clone
+
+Share the Git repository/commit SHA and S3 URI separately from AWS credentials.
+
+1. Clone the workspace into a clean directory:
+
+```powershell
+git clone $workspace "$workspace-s3-peer"
+```
+
+2. Enter the cloned directory:
+
+```powershell
+Push-Location "$workspace-s3-peer"
+```
+
+3. Configure the local S3 remote with the same URI:
+
+```powershell
+dvc remote add --local cloud $uri
+```
+
+4. Pull all versioned datasets and model bundles from S3:
+
+```powershell
+dvc pull -r cloud
+```
+
+5. Verify pipeline status against the locked hashes:
+
+```powershell
+dvc status
+```
+
+6. Inspect the recovered metrics:
+
+```powershell
+dvc metrics show
+```
+
+7. Return to the original workspace:
+
+```powershell
+Pop-Location
+```
+
+---
+
+## Pipeline Outputs
+
+| Output | Description |
+| --- | --- |
+| `bundle/model.json` | Detector prototype, calibrated threshold, parameters, and source identifiers |
+| `bundle/reference.csv` | Normal validation `brightness,score` pairs for drift monitoring |
+| `manifest.json` | SHA-256 digest of every file in `raw/` |
+| `metrics.json` | Public test `good_flag_rate` and `bad_flag_rate` |
+| `dvc.lock` | Locked hashes for reproducible recovery |
+
+See the [MLflow integration specification](../../02-mlflow/README.md) for the downstream handoff contract.
+
+---
+
+## Cleanup
+
+Return to the repository root (keep `$workspace` available if proceeding directly to `03-monitoring`):
+
+```powershell
+Pop-Location
+```

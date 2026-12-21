@@ -1,74 +1,188 @@
-# Filesystem artifact storage
+# Stage 04: Local Filesystem Remote Storage
 
-Publish a snapshot and detector bundle to a filesystem remote and verify recovery from a clean clone.
+Publish versioned datasets and model bundles to a local filesystem DVC remote and verify full artifact recovery from a clean Git clone.
 
-## Setup
+## Prerequisites
 
-Install the [DVC environment](../../README.md#installation). From the repository root, create a fresh workspace to isolate generated files and Git history. Configure a Git author before committing.
+- Complete the [DVC environment installation](../../README.md#installation).
+- Configure a Git author (`user.name` and `user.email`).
+
+---
+
+## Step 1: Initialize an Isolated Workspace
+
+Run each command from the repository root.
+
+1. Activate the DVC virtual environment:
 
 ```powershell
 ./.venv-dvc/Scripts/Activate.ps1
+```
+
+2. Generate a unique temporary workspace path:
+
+```powershell
 $workspace = Join-Path $env:TEMP ("mvtec-" + [guid]::NewGuid())
+```
+
+3. Copy this stage into the workspace:
+
+```powershell
 Copy-Item ./01-dvc/04-local $workspace -Recurse
+```
+
+4. Enter the workspace directory:
+
+```powershell
 Push-Location $workspace
+```
+
+5. Initialize Git:
+
+```powershell
 git init
+```
+
+6. Initialize DVC:
+
+```powershell
 dvc init
 ```
 
-## Prepare a snapshot
+---
 
-Use `demo` for deterministic synthetic images or replace it with a category path such as `D:\mvtecad2\can`. The source must contain `train/good`, `validation/good`, `test_public/good` and `test_public/bad`. Supply at least 50 normal validation images and enough training images for the configured shot count.
+## Step 2: Prepare Snapshot and Run Pipeline
+
+1. Prepare the dataset snapshot (replace `demo` with an MVTec AD 2 category path if desired):
 
 ```powershell
 python prepare.py demo --limit 64
+```
+
+2. Track `raw/` with DVC:
+
+```powershell
 dvc add raw
-Get-Content raw.dvc
+```
+
+3. Stage snapshot files:
+
+```powershell
 git add .
-git status --short
+```
+
+4. Commit the snapshot metadata:
+
+```powershell
 git commit -m "Track image snapshot"
 ```
 
-The importer copies up to the specified limit per split in sorted path order. It records the category in `raw/category.txt` and refuses to overwrite `raw/`. Use a new workspace to change sources. Verify that Git tracks `raw.dvc` and the ignore rules while DVC stores the images.
-
-## Fit and evaluate
+5. Run the DVC pipeline:
 
 ```powershell
 dvc repro
+```
+
+6. Inspect the metrics:
+
+```powershell
 dvc metrics show
+```
+
+7. Stage the pipeline lockfile and metrics:
+
+```powershell
 git add .
+```
+
+8. Commit the pipeline results:
+
+```powershell
 git commit -m "Record detector configuration and metrics"
 ```
 
-The `fit` stage reads `params.yaml`. The default `shots: 4` selects the first four normal training images. The `quantile: 0.95` setting determines the threshold from normal validation scores. Change either parameter and run `dvc status`, `dvc repro` and `dvc metrics diff` to compare against the committed run. Unchanged inputs allow DVC to skip fitting.
+---
 
-| Output | Contents |
-| --- | --- |
-| `bundle/model.json` | Prototype, threshold, parameters and source identifiers |
-| `bundle/reference.csv` | Validation brightness and score for drift detection |
-| `manifest.json` | SHA-256 digest of each input file |
-| `metrics.json` | False positive rate (`good_flag_rate`) and recall (`bad_flag_rate`) on public test images |
-| `dvc.lock` | Resolved dependencies, parameters and output hashes |
+## Step 3: Push Artifacts to a Local Filesystem Remote
 
-Commit updated metadata after reviewing changes. See the [bundle schema](../../02-mlflow/README.md#bundle-schema) for the serving contract.
+Use an absolute directory path accessible to both the source workspace and peer clone. Using `--local` keeps machine-specific storage paths out of Git (written to `.dvc/config.local`).
 
-## Filesystem storage
-
-Use an absolute path accessible to both working copies. The local configuration stays out of Git.
+1. Define the local remote storage path:
 
 ```powershell
 $storage = "$workspace-store"
+```
+
+2. Register the local filesystem remote as default:
+
+```powershell
 dvc remote add --local -d disk $storage
+```
+
+3. Push cached data and model artifacts to the remote:
+
+```powershell
 dvc push -r disk
+```
+
+4. Confirm that all local artifacts are synchronized with the remote:
+
+```powershell
 dvc status -c -r disk
+```
+
+---
+
+## Step 4: Recover Artifacts in a Clean Clone
+
+1. Clone the workspace into a fresh peer directory:
+
+```powershell
 git clone $workspace "$workspace-peer"
+```
+
+2. Switch into the peer clone:
+
+```powershell
 Push-Location "$workspace-peer"
+```
+
+3. Point the peer clone to the same filesystem remote:
+
+```powershell
 dvc remote add --local -d disk $storage
+```
+
+4. Pull all DVC-tracked data and bundles from the remote:
+
+```powershell
 dvc pull -r disk
+```
+
+5. Run `dvc repro` to confirm DVC recognizes the pulled artifacts without refitting:
+
+```powershell
 dvc repro
+```
+
+6. Verify that the recovered metrics match the original workspace:
+
+```powershell
 dvc metrics show
+```
+
+7. Return from the peer clone to the source workspace:
+
+```powershell
 Pop-Location
 ```
 
-The clone should reproduce the recorded metrics without refitting. If an object is missing, verify that the source pushed the same revision and that both paths resolve to the same storage directory.
+---
 
-Run `Pop-Location` to return to the source repository. Keep `$workspace` for subsequent operations.
+## Cleanup
+
+Return to the repository root:
+
+```powershell
+Pop-Location
+```

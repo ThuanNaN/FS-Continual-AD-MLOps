@@ -1,103 +1,208 @@
-# Anomaly detection and drift monitoring
+# Stage 05: Distribution Drift Detection (KS Gauges & Evidently AI)
 
-Run FastAPI, Prometheus, Grafana and Loki with rolling drift indicators and on-demand Evidently reports.
+Complete observability stack combining FastAPI, Prometheus, Grafana, Loki, rolling two-sample Kolmogorov-Smirnov (KS) drift gauges, and on-demand Evidently AI HTML drift reports.
 
-## Setup
+## Prerequisites
 
-Install the [monitoring environment](../../README.md#installation) and start Docker with Linux containers. From the repository root, run the following in PowerShell. Use exactly one bundle source. Skip `demo.py` when reusing an existing bundle. Compose mounts the local bundle read-only.
+- Complete the [monitoring environment installation](../../README.md#installation).
+- Start Docker with Linux containers enabled.
+
+---
+
+## Step 1: Prepare the Bundle and Launch the Stack
+
+Run each command from the repository root.
+
+1. Activate the monitoring virtual environment:
 
 ```powershell
 ./.venv-monitor/Scripts/Activate.ps1
+```
+
+2. Enter the stage directory:
+
+```powershell
 Push-Location ./03-monitoring/05-drift
+```
+
+3. Provide a model bundle using **one** of the following options (both `model.json` and `reference.csv` with at least 50 finite normal rows are required):
+
+   - **Option A — Generate a synthetic local fixture**:
+
+```powershell
 python demo.py
-# Alternative to demo.py for an existing export
-# Copy-Item -Recurse "D:\exports\bundle" ./bundle
+```
+
+   - **Option B — Copy an existing bundle exported by DVC or MLflow**:
+
+```powershell
+Copy-Item -Recurse "D:\exports\bundle" ./bundle
+```
+
+4. Build and start FastAPI, Prometheus, Grafana, and Loki:
+
+```powershell
 docker compose up -d --build
+```
+
+5. Confirm all four containers are running:
+
+```powershell
 docker compose ps
 ```
 
-The [bundle contract](../../02-mlflow/README.md#bundle-schema) defines the model and reference format. Both files are required. Restart the API after replacing a bundle.
+---
 
-## Inference
+## Step 2: Verify Stack Health
 
-Use a second terminal in this directory for requests if Uvicorn is running in the foreground. Activate the monitoring environment in that terminal as well.
+1. Confirm API health and model identity:
 
 ```powershell
 Invoke-RestMethod http://127.0.0.1:8000/health
-python send.py --count 1
-python send.py --count 1 --factor 1.8
 ```
 
-`GET /health` returns the category, data ID and run ID. `POST /predict` accepts raw image bytes and returns those identifiers plus `request_id`, `latency_ms`, `brightness`, `score` and `flagged`. Invalid image data returns HTTP 400. Use [OpenAPI](http://127.0.0.1:8000/docs) to inspect routes.
-
-For a real bundle, append `--source "D:\images\can\good"` to the client commands. The client cycles through files if the count exceeds the directory size. Use distinct images for distribution analysis.
-
-## Prometheus
-
-Check [target health](http://127.0.0.1:9090/targets) before generating traffic. Prometheus scrapes `/metrics/` every five seconds. Allow at least two scrapes before evaluating rates.
+2. Confirm Loki readiness:
 
 ```powershell
-python send.py --count 60
-curl.exe -i -X POST --data-binary invalid http://127.0.0.1:8000/predict
-curl.exe http://127.0.0.1:8000/metrics/
+Invoke-RestMethod http://127.0.0.1:3100/ready
 ```
 
-Run these queries in [Prometheus](http://127.0.0.1:9090).
+3. Open Prometheus Targets (`http://127.0.0.1:9090/targets`) and verify `detector` is `UP`.
 
-```promql
-sum by (outcome) (rate(ad_requests_total[1m]))
-histogram_quantile(0.95, sum by (le) (rate(ad_seconds_bucket[1m])))
-rate(ad_score_sum[1m]) / rate(ad_score_count[1m])
-```
+4. Open the provisioned Grafana dashboard at `http://127.0.0.1:3000/d/mvtec` (default login `admin` / `admin`).
 
-The queries return requests per second by outcome, estimated p95 latency in seconds and mean score. Invalid images increment the error counter and are excluded from latency and score histograms.
+---
 
-## Grafana
+## Step 3: Observe Warm-Up, Normal Baseline, and Drift Detection
 
-Open the [provisioned dashboard](http://127.0.0.1:3000/d/mvtec). On a fresh local instance, sign in with `admin` / `admin` and change the password when prompted. The dashboard definition is in [dashboard.json](dashboard.json). Data sources are configured in [sources.yaml](sources.yaml).
+The API maintains an in-memory rolling window of the last `50` valid predictions per process. Before 50 valid predictions arrive, `ad_drift` reports `-1` and `GET /report` returns HTTP `409`. Once full, the service runs a two-sample KS test against `bundle/reference.csv` for both `brightness` and `score` (`p < 0.01` sets `ad_drift` to `1`, otherwise `0`).
 
-```powershell
-python send.py --count 120
-Start-Sleep -Seconds 10
-python send.py --count 120 --factor 1.8
-```
-
-Use a 15-minute range to compare latency, traffic, mean score and flagged fraction. The fraction excludes invalid requests. Empty intervals can produce gaps when no valid requests occurred. For missing panels, verify `up{job="detector"}` in Grafana Explore.
-
-## Structured logs
-
-Check [Loki readiness](http://127.0.0.1:3100/ready). Send a prediction and copy the returned request ID. Select Loki in Grafana Explore and run the following LogQL queries individually.
-
-```logql
-{job="detector"} | json | flagged="true"
-{job="detector"} | json | request_id="REPLACE_WITH_REQUEST_ID"
-```
-
-The API writes successful prediction events to stdout and sends them to Loki in a background task. Only `job` is indexed as a stream label. Request and run IDs remain JSON fields. Failed deliveries increment `ad_log_errors_total`. Inspect `docker compose logs api` for local events. Failed writes are not replayed.
-
-## Distribution drift
-
-The API keeps the last 50 successful predictions in process memory. Restarting the service clears the window. Use one worker per category. Run the following against the synthetic fixture, waiting for `/health` to respond after restart.
+1. Restart the API container to start from a clean warm-up window:
 
 ```powershell
 docker compose restart api
-# Resume after the health endpoint returns HTTP 200
+```
+
+2. Wait until the API responds with HTTP `200`:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/health
+```
+
+3. Send 20 normal requests (window is still warming up):
+
+```powershell
 python send.py --count 20
+```
+
+4. Request `/report` during warm-up (expected HTTP `409 Conflict`):
+
+```powershell
 curl.exe -i http://127.0.0.1:8000/report
+```
+
+5. Send 40 more normal requests to fill the 50-sample window:
+
+```powershell
 python send.py --count 40
+```
+
+6. Export the baseline Evidently AI HTML report:
+
+```powershell
 curl.exe -f http://127.0.0.1:8000/report -o normal.html
+```
+
+7. Send 60 brightness-shifted requests (`--factor 1.8`) to replace the window with drifted traffic:
+
+```powershell
 python send.py --count 60 --factor 1.8
+```
+
+8. Export the drifted Evidently AI HTML report:
+
+```powershell
 curl.exe -f http://127.0.0.1:8000/report -o drift.html
 ```
 
-Before the window fills, `/report` returns HTTP 409 and `ad_drift` is -1. Once full, each feature is compared with `reference.csv` using a two-sample Kolmogorov–Smirnov test. A p-value below 0.01 sets the corresponding gauge to 1. Otherwise it is 0.
+9. Inspect the **KS drift** (`ad_drift`) panel in Grafana (`http://127.0.0.1:3000/d/mvtec`) and open `normal.html` vs. `drift.html` in a browser to compare `brightness` and `score` distributions.
 
-Compare brightness and score in the two HTML files. Evidently uses its own `DataDriftPreset` criteria, so its result can differ from the gauges. A distribution change alone cannot establish a loss of accuracy. Evaluate labeled samples before changing the model.
+> **Interpretation Note**: Evidently AI's `DataDriftPreset` uses its own statistical tests and thresholds, so its overall verdict can differ from the KS `p < 0.01` Prometheus gauge. Input distribution shift indicates environmental or camera changes; always verify accuracy on labeled samples before retraining or replacing a model.
 
-## Verification
+---
 
-With a valid local `bundle/` and the monitoring environment active, run `python -m unittest -q`. The test checks image validation, model identity, threshold decisions, warm-up, metrics and HTML rendering. Loki delivery is mocked.
+## Step 4: Query Metrics and Logs
 
-## Shutdown
+### PromQL queries (`http://127.0.0.1:9090`)
 
-Run `docker compose down` before starting another configuration on the same ports. Local service data may be lost when containers are removed. Check `docker compose logs api` if startup fails. Run `Pop-Location` to return to the repository root.
+1. Request rate per second by outcome:
+
+```promql
+sum by (outcome) (rate(ad_requests_total[1m]))
+```
+
+2. Estimated p95 inference latency (seconds):
+
+```promql
+histogram_quantile(0.95, sum by (le) (rate(ad_seconds_bucket[1m])))
+```
+
+3. Mean anomaly score:
+
+```promql
+rate(ad_score_sum[1m]) / rate(ad_score_count[1m])
+```
+
+4. Rolling KS drift flags (`-1` warmup, `0` normal, `1` drifted):
+
+```promql
+ad_drift
+```
+
+### LogQL queries (Grafana Explore -> Loki)
+
+1. All flagged anomaly predictions:
+
+```logql
+{job="detector"} | json | flagged="true"
+```
+
+2. Specific prediction by `request_id`:
+
+```logql
+{job="detector"} | json | request_id="REPLACE_WITH_REQUEST_ID"
+```
+
+---
+
+## Step 5: Run Automated Verification Tests
+
+With a valid `bundle/` present in this directory and the monitoring environment active, execute the integration test suite (`test_service.py`):
+
+```powershell
+python -m unittest -q
+```
+
+The test suite verifies `/health`, invalid image rejection (`400`), warm-up guard (`409`), threshold decisions, model identity propagation, mocked Loki background publishing, Prometheus `/metrics/` output, and Evidently AI HTML `/report` rendering.
+
+---
+
+## Step 6: Shutdown
+
+1. Stop and remove all containers:
+
+```powershell
+docker compose down
+```
+
+2. Return to the repository root:
+
+```powershell
+Pop-Location
+```
+
+Inspect container logs if troubleshooting:
+
+```powershell
+docker compose logs api
+```
