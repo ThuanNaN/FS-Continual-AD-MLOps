@@ -3,6 +3,10 @@ stages:
   fit:
     cmd: python -X utf8 -m src.train --dvc
     deps:
+    - path: ../shared/detector.py
+      hash: md5
+      md5: 115abe2b9b3e4db59135a6e1b7fa1a55
+      size: 337
     - path: data/raw
       hash: md5
       md5: 37c11f8b7ffaeed0c9fd95f40554395b.dir
@@ -10,12 +14,12 @@ stages:
       nfiles: 257
     - path: src/detector.py
       hash: md5
-      md5: 115abe2b9b3e4db59135a6e1b7fa1a55
-      size: 337
+      md5: d303bce488f0abb46fec74867d4299a8
+      size: 194
     - path: src/train.py
       hash: md5
-      md5: d73d47568374ac8736a92cc5a3cb153b
-      size: 7855
+      md5: d24ae6e20db32067a9ca175339c27f72
+      size: 7878
     params:
       params.yaml:
         quantile: 0.95

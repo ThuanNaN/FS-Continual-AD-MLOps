@@ -6,14 +6,14 @@ Run the commands below in PowerShell. Both notebooks use the same Python modules
 
 ## 2.1 Start the tracking server
 
-From the repository root, create the environment with Python 3.12. Skip this step if you already installed the dependencies.
+From the repository root, create the environment with Python 3.12. Use a full clone so DVC can track `../shared/detector.py` from `02-mlflow/`. Skip this step if the notebook environment already has the dependencies below.
 
 ```powershell
 python -m venv .venv-mlflow
 .\.venv-mlflow\Scripts\python.exe -m pip install -r 02-mlflow/requirements.txt
 ```
 
-Open two terminals at the repository root. Run these commands in both.
+If `python pipeline.py ui` is running, stop it first. It uses port 5000 with a different tracking database. Open two terminals at the repository root. Run these commands in both.
 
 ```powershell
 .\.venv-mlflow\Scripts\Activate.ps1
@@ -35,7 +35,7 @@ In **Terminal 2**, check the DVC snapshot with `dvc status data/raw.dvc`. If `da
 
 ## 2.2 Track a training run
 
-In VS Code, select the Python interpreter from `.venv-mlflow` as the kernel. Run [Notebook 01](01-experiment-tracking.ipynb) and open `tracking-demo` in the UI.
+In VS Code, select the Python interpreter from `.venv-mlflow` as the kernel. Run [01 Experiment Tracking](01-experiment-tracking.ipynb) and open `tracking-demo` in the UI.
 
 Run the full pipeline in Terminal 2.
 
@@ -51,7 +51,7 @@ To try one configuration without overwriting DVC outputs, run `python -m src.tra
 
 ## 2.3 Compare candidates and evaluate the selected run
 
-Run [Notebook 02](02-experiment-comparison.ipynb) or start a new sweep from the CLI.
+Run [02 Experiment Comparison](02-experiment-comparison.ipynb) or start a new sweep from the CLI.
 
 ```powershell
 python -m src.compare --workspace .
@@ -64,7 +64,7 @@ python -m src.compare --workspace .
 
 ## 2.4 Replay a run
 
-Notebook 02 ends with a replay. To repeat it from the CLI, use the selected run ID and its experiment name.
+The comparison notebook ends with a replay. To repeat it from the CLI, use the selected run ID and its experiment name.
 
 ```powershell
 $runId = Read-Host "Selected Run ID"

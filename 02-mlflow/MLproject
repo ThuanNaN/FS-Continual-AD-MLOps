@@ -1,4 +1,4 @@
-sname: few-shot-detector
+name: few-shot-detector
 entry_points:
   main:
     parameters:

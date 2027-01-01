@@ -21,7 +21,7 @@ Skip the first command if the snapshot is ready. Training stops if DVC detects u
 1. Open [MLflow](http://127.0.0.1:5000) and select the **mvtec-demo** experiment. For real data, replace `demo` with the category name.
 2. Inspect the **4-shot** training run. Compare `raw_dvc_hash` with the DVC pointer and review `git_sha`, `data_id`, `threshold`, and `n_validation`. The training code removes duplicate images across splits, giving validation images priority.
 3. Open **package-and-check**. The PyFunc model receives an `image_base64` column. Its brightness, score, and label must agree with the shared detector on four validation images. Check that `parity_images` equals 4.
-4. Under **Models**, inspect the **champion** alias for **local-ad-demo**. The local workflow selects the newly verified version. Notebooks 05–06 cover quality comparisons and rollback.
+4. Under **Models**, inspect the **champion** alias for **local-ad-demo**. The local workflow selects the newly verified version. The notebooks in `04-lifecycle` cover quality comparisons and rollback.
 5. Compare `training_run`, `evidence_run`, `dvc_hash`, and `version` in `runtime/outputs/deployment/deployment.json` with the corresponding runs and registry entry. Run `python pipeline.py test` in a separate terminal to verify the export.
 
 ## Experiment Lineage
@@ -60,20 +60,23 @@ MLflow packages [the shared detector](../shared/detector.py) so the API and PyFu
 
 ## Notebook Workflow
 
+Clone the full repository so the notebooks can import `shared/detector.py`. Install `02-mlflow/requirements.txt` in the notebook environment. You can skip the integrated setup above.
+
 The standalone notebooks use their own `02-mlflow/data/raw/` snapshot and tracking server. Stop the integrated UI with Ctrl+C before starting the notebook server on port 5000.
 
-[Part 2 — Experiment management](01-tracking/README.md) covers local setup, tracking, comparison, final evaluation and replay. Run notebooks 01 through 09 in order using the same Python 3.12 kernel.
+[Part 2 — Experiment management](01-tracking/README.md) covers local setup, tracking, comparison, final evaluation and replay. Use the same Python 3.12 kernel throughout. Follow the folders in order, starting with notebook 01 in each folder.
 
-| Notebooks | Workflow |
-| --- | --- |
-| 01-02 | Generate the demo snapshot and select a detector using validation data. |
-| 03-04 | Package the detector and register a verified version on port 5000. |
-| 05-06 | Simulate drift, compare versions, rehearse rollback and export the bundle. |
-| 07-09 | Use the separate shared server on port 5001 for tracking and registry review. |
+| Folder | Notebooks in execution order | Workflow |
+| --- | --- | --- |
+| `01-tracking` | [01 Experiment Tracking](01-tracking/01-experiment-tracking.ipynb) → [02 Experiment Comparison](01-tracking/02-experiment-comparison.ipynb) | Generate the demo snapshot and select a detector on validation data. |
+| `02-models` | [01 MLflow Models](02-models/01-mlflow-models.ipynb) | Package the selected detector and verify its predictions. |
+| `03-registry` | [01 Model Registry](03-registry/01-model-registry.ipynb) | Register the verified model on port 5000 and trace its training run. |
+| `04-lifecycle` | [01 Data Drift and Retraining](04-lifecycle/01-data-drift-and-retraining.ipynb) → [02 Model Promotion and Rollback](04-lifecycle/02-model-promotion-and-rollback.ipynb) | Simulate drift, compare versions, rehearse rollback and export the bundle. |
+| `05-collaboration` | [01 Tracking Server](05-collaboration/01-tracking-server.ipynb) → [02 Multi-client Tracking](05-collaboration/02-multi-client-tracking.ipynb) → [03 Collaborative Registry](05-collaboration/03-collaborative-registry.ipynb) | Track runs and review models on the shared server on port 5001. |
 
-Use a fresh clone on a working branch. Keep Git history available and configure your Git identity. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) on PATH for the isolated package checks. Notebook 05 changes the demo data from V1 to V2 and asks you to commit the new DVC pointer locally. Keep this exercise commit on your working branch.
+Use a fresh clone on a working branch. Keep Git history available and configure your Git identity. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) on PATH for the isolated package checks. The first notebook in `04-lifecycle` changes the demo data from V1 to V2 and asks you to commit the new DVC pointer locally. Keep this exercise commit on your working branch.
 
-Before Notebook 07, start Docker with Compose available. From `02-mlflow/05-collaboration`, run the following commands once for a new checkout. The example credentials are for local practice only.
+Before starting `05-collaboration`, start Docker with Compose available. From `02-mlflow/05-collaboration`, run the following commands once for a new checkout. The example credentials are for local practice only.
 
 ```powershell
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }

@@ -1,4 +1,4 @@
-"""Deterministic lighting probes and DVC snapshot preparation for Notebook 05."""
+"""Deterministic lighting probes and DVC snapshot preparation for 04-lifecycle/01-data-drift-and-retraining.ipynb."""
 import base64
 import hashlib
 import random

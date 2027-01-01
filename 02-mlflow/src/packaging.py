@@ -1,4 +1,4 @@
-"""PyFunc packaging and parity checks introduced in Notebook 03."""
+"""PyFunc packaging and parity checks introduced in 02-models/01-mlflow-models.ipynb."""
 import base64
 import json
 import subprocess
